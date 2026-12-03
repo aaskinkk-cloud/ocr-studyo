@@ -108,6 +108,7 @@ h2.sec{font-size:15px;margin:26px 0 10px;display:flex;align-items:center;gap:8px
 .cell.metin{background:var(--txt2);border-color:#7cc4cc;color:var(--txt)}
 .cell.isleniyor{background:var(--acc2);border-color:var(--acc);color:var(--acc);animation:nabiz 1s infinite alternate}
 .cell.hata{background:var(--err2);border-color:var(--err);color:var(--err)}
+span.dk{background:rgba(217,119,6,.13);border-bottom:1.5px dotted #d97706;border-radius:2px}
 .cell.dusuk::after{content:"";position:absolute;right:2px;top:2px;width:5px;height:5px;border-radius:50%;background:#d97706}
 .cell.cur{outline:2px solid var(--ink);outline-offset:1px}
 .cell.edit::before{content:"✎";position:absolute;left:2px;top:-1px;font-size:8px}
@@ -1088,6 +1089,47 @@ const Goruntu = {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let X, Y; if (a === 90) { X = h - 1 - y; Y = x; } else if (a === 270) { X = y; Y = w - 1 - x; } else { X = w - 1 - x; Y = h - 1 - y; } o[Y * W + X] = d[y * w + x]; }
     return { d: o, w: W, h: H, foto: g.foto, geo: g.geo };
   },
+  /* ---------- 1.23: bozuk/silik belge için ek ön işleme (çoklu geçişte kullanılır) ---------- */
+  /* 3x3 medyan: tuz-biber gürültüsü ve tarama lekeleri */
+  medyan(g) { const { d, w, h } = g, o = new Uint8ClampedArray(d.length), v = new Uint8Array(9); o.set(d);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { let k = 0; for (let j = -1; j <= 1; j++) { const r = (y + j) * w + x; v[k++] = d[r - 1]; v[k++] = d[r]; v[k++] = d[r + 1]; }
+      for (let a = 1; a < 9; a++) { const t = v[a]; let b = a - 1; while (b >= 0 && v[b] > t) { v[b + 1] = v[b]; b--; } v[b + 1] = t; } o[y * w + x] = v[4]; }
+    return { d: o, w, h, foto: g.foto }; },
+  /* CLAHE: döşeme başına sınırlı histogram eşitleme, döşemeler arası çift doğrusal geçiş (silik mürekkep belirginleşir) */
+  clahe(g, sinir = 3, T = 8) { const { d, w, h } = g, tw = Math.max(1, Math.round(w / Math.max(64, w / T))), th = Math.max(1, Math.round(h / Math.max(64, h / T)));
+    const bw = Math.ceil(w / tw), bh = Math.ceil(h / th), L = new Uint8Array(tw * th * 256);
+    for (let ty = 0; ty < th; ty++) for (let tx = 0; tx < tw; tx++) { const hs = new Uint32Array(256); let n = 0;
+      for (let y = ty * bh; y < Math.min(h, ty * bh + bh); y++) for (let x = tx * bw; x < Math.min(w, tx * bw + bw); x++) { hs[d[y * w + x]]++; n++; }
+      const lim = Math.max(1, sinir * n / 256); let fazla = 0; for (let i = 0; i < 256; i++) if (hs[i] > lim) { fazla += hs[i] - lim; hs[i] = lim; }
+      const ek = fazla / 256; let s = 0; const base = (ty * tw + tx) * 256; for (let i = 0; i < 256; i++) { s += hs[i] + ek; L[base + i] = Math.min(255, Math.round(s * 255 / Math.max(1, n))); } }
+    const o = new Uint8ClampedArray(d.length);
+    for (let y = 0; y < h; y++) { const fy = clamp((y + .5) / bh - .5, 0, th - 1), y0 = fy | 0, y1 = Math.min(th - 1, y0 + 1), ay = fy - y0;
+      for (let x = 0; x < w; x++) { const fx = clamp((x + .5) / bw - .5, 0, tw - 1), x0 = fx | 0, x1 = Math.min(tw - 1, x0 + 1), ax = fx - x0, v = d[y * w + x];
+        const a = L[(y0 * tw + x0) * 256 + v] * (1 - ax) + L[(y0 * tw + x1) * 256 + v] * ax, b = L[(y1 * tw + x0) * 256 + v] * (1 - ax) + L[(y1 * tw + x1) * 256 + v] * ax;
+        o[y * w + x] = a * (1 - ay) + b * ay; } }
+    return { d: o, w, h, foto: g.foto }; },
+  /* Sauvola uyarlamalı eşikleme (integral görüntü): gölgeli/lekeli zeminde yazıyı siyah-beyaz ayırır */
+  sauvola(g, k = .18, r0 = 0) { const { d, w, h } = g, r = r0 || Math.max(8, Math.round(Math.min(w, h) / 60)), W1 = w + 1;
+    const S = new Float64Array(W1 * (h + 1)), Q = new Float64Array(W1 * (h + 1));
+    for (let y = 0; y < h; y++) { let s = 0, q = 0; for (let x = 0; x < w; x++) { const v = d[y * w + x]; s += v; q += v * v; S[(y + 1) * W1 + x + 1] = S[y * W1 + x + 1] + s; Q[(y + 1) * W1 + x + 1] = Q[y * W1 + x + 1] + q; } }
+    const o = new Uint8ClampedArray(d.length);
+    for (let y = 0; y < h; y++) { const ya = Math.max(0, y - r), yb = Math.min(h, y + r + 1);
+      for (let x = 0; x < w; x++) { const xa = Math.max(0, x - r), xb = Math.min(w, x + r + 1), n = (yb - ya) * (xb - xa);
+        const s = S[yb * W1 + xb] - S[ya * W1 + xb] - S[yb * W1 + xa] + S[ya * W1 + xa], q = Q[yb * W1 + xb] - Q[ya * W1 + xb] - Q[yb * W1 + xa] + Q[ya * W1 + xa];
+        const m = s / n, sd = Math.sqrt(Math.max(0, q / n - m * m)); o[y * w + x] = d[y * w + x] > m * (1 + k * (sd / 128 - 1)) ? 255 : 0; } }
+    return { d: o, w, h, foto: g.foto }; },
+  /* ikili görüntüde uzun yatay/dikey çizgileri (tablo, form, alt çizgi) sil — harflere dokunmaz */
+  cizgiSil(g) { const { d, w, h } = g, o = new Uint8ClampedArray(d); const Lx = Math.max(40, w * .12 | 0), Ly = Math.max(40, h * .08 | 0); let n = 0;
+    for (let y = 0; y < h; y++) { let x = 0; while (x < w) { if (d[y * w + x] > 127) { x++; continue; } let e = x; while (e < w && d[y * w + e] <= 127) e++; if (e - x >= Lx) { for (let i = x; i < e; i++) o[y * w + i] = 255; n++; } x = e; } }
+    for (let x = 0; x < w; x++) { let y = 0; while (y < h) { if (d[y * w + x] > 127) { y++; continue; } let e = y; while (e < h && d[e * w + x] <= 127) e++; if (e - y >= Ly) { for (let i = y; i < e; i++) o[i * w + x] = 255; n++; } y = e; } }
+    return n ? { d: o, w, h, foto: g.foto } : g; },
+  /* çift doğrusal büyütme (küçük puntolu / düşük çözünürlüklü taramada) */
+  buyut(g, f) { if (f <= 1) return g; const W = Math.round(g.w * f), H = Math.round(g.h * f), o = new Uint8ClampedArray(W * H), d = g.d, w = g.w, h = g.h;
+    for (let y = 0; y < H; y++) { const v = Math.min(h - 1.001, Math.max(0, (y + .5) / f - .5)), y0 = v | 0, fy = v - y0;
+      for (let x = 0; x < W; x++) { const u = Math.min(w - 1.001, Math.max(0, (x + .5) / f - .5)), x0 = u | 0, fx = u - x0, i = y0 * w + x0;
+        o[y * W + x] = (d[i] * (1 - fx) + d[i + 1] * fx) * (1 - fy) + (d[i + w] * (1 - fx) + d[i + w + 1] * fx) * fy; } }
+    return { d: o, w: W, h: H, foto: g.foto }; },
+  kopya(g) { return { d: new Uint8ClampedArray(g.d), w: g.w, h: g.h, foto: g.foto }; },
   /* Tesseract'a sıkıştırmasız gri PGM verilir (PNG kodlamasından çok daha hızlı) */
   pgm(g) { const bas = new TextEncoder().encode(`P5\n${g.w} ${g.h}\n255\n`); return new Blob([bas, g.d], { type: 'image/x-portable-graymap' }); },
   async jpeg(g, max = 1800, q = .72) {
@@ -1189,7 +1231,8 @@ const Duzelt = {
 
 /* ---------------- düzen çözümleme: satır → paragraf/başlık/tablo ---------------- */
 const Yapi = {
-  metin: ws => ws.map(w => w.t).join(' '),
+  metin: ws => ws.map(w => w.dk ? '\uE000' + w.t + '\uE001' : w.t).join(' '),
+  isa: s => esc(s).replace(/\uE000/g, '<span class="dk" title="Düşük güven — kontrol et">').replace(/\uE001/g, '</span>'),
   satirlar(words) {
     let gr;
     if (words.length && words[0].l != null) { const m = new Map(); for (const w of words) { if (!m.has(w.l)) m.set(w.l, []); m.get(w.l).push(w); } gr = [...m.values()]; }
@@ -1204,7 +1247,7 @@ const Yapi = {
     if (!words.length) return [];
     let L = this.satirlar(words);
     const govdeH = L.filter(l => l.ws.length >= 3).map(l => l.h), mH = median(govdeH.length ? govdeH : L.map(l => l.h)) || 12;
-    if (o.sayfaNo) L = L.filter(l => !((l.y1 < H * .09 || l.y0 > H * .91) && /^[\s\-–—.·]*(\d{1,4}|[ivxlcdm]{1,7})[\s\-–—.·]*$/i.test(this.metin(l.ws))));
+    if (o.sayfaNo) L = L.filter(l => !((l.y1 < H * .09 || l.y0 > H * .91) && /^[\s\-–—.·]*(\d{1,4}|[ivxlcdm]{1,7})[\s\-–—.·]*$/i.test(this.metin(l.ws).replace(/[\uE000\uE001]/g, ''))));
     const tablolar = o.tablo ? this.tablolar(L, W, mH) : [];
     const tl = new Set(); tablolar.forEach(t => t.lines.forEach(l => tl.add(l)));
     const bloklar = new Map(); for (const l of L) { if (tl.has(l)) continue; if (!bloklar.has(l.b)) bloklar.set(l.b, []); bloklar.get(l.b).push(l); }
@@ -1275,7 +1318,7 @@ const Yapi = {
   },
   birlestir(a, b) { return new RegExp(`[${HARF}][-­]$`).test(a) && /^[a-zçğıöşüâîû]/.test(b) ? a.slice(0, -1) + b : a + ' ' + b; },
   html(items) {
-    return items.map(it => it.t === 'h' ? `<h${it.lv}>${esc(it.x)}</h${it.lv}>` : it.t === 'tbl' ? `<table><tbody>${it.r.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : `<p>${esc(it.x)}</p>`).join('');
+    const e = this.isa; return items.map(it => it.t === 'h' ? `<h${it.lv}>${e(it.x)}</h${it.lv}>` : it.t === 'tbl' ? `<table><tbody>${it.r.map(r => `<tr>${r.map(c => `<td>${e(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : `<p>${e(it.x)}</p>`).join('');
   },
   /* düzenlenmiş HTML → bloklar (dışa aktarım için) */
   bloklar(html) {
@@ -1313,18 +1356,45 @@ const Sayfa = {
         if (en.a && en.p > this.puan(r.words) + 15) { g = Goruntu.dondur(g, en.a); don = en.a; notlar.push(`yön düzeltildi (${en.a}°)`); r = await Motor.tani(g, { egim: a.egim }); }
       }
       if (Math.abs(r.aci) > .003) notlar.push(`eğim düzeltildi (${(r.aci * 180 / Math.PI).toFixed(1)}°)`);
+      /* 1.23: bozuk/silik belge — çoklu geçiş: farklı ön işlemelerle yeniden oku, en yüksek puanlıyı (sözlük uyumu + güven) seç */
+      const gOrj = g;   /* sayfa görseli özgün (gri) görüntüden; konumlar 0–1 oranında olduğu için büyütülmüş sürümle uyumlu */
+      if (a.guclu !== false && r.guven < 82) { const c = await this.cokluGecis(g, r, a, notlar); if (c) { g = c.g; r = c.r; } }
       words = r.words; W = g.w; H = g.h; guven = r.guven;
-      if (geo && (geo.persp || don)) gorsel = await Goruntu.jpeg(g);
+      if (geo && (geo.persp || don)) gorsel = await Goruntu.jpeg(gOrj);
       g.d = null;
     }
     let duzeltilen = 0;
     if (a.duzelt && kaynak === 'ocr') { const d = Duzelt.kelimeler(words); duzeltilen = d.n; if (duzeltilen) notlar.push(`${duzeltilen} kelime sözlükle düzeltildi`); }
     Duzelt.ogren(words);
+    if (kaynak === 'ocr') for (const w of words) if (w.c < 55 && !w.duz) w.dk = 1;   /* 1.23: düşük güvenli kelime işaretlenir (turuncu noktalı alt çizgi) */
     const items = Yapi.kur(words, W, H, a), html = Yapi.html(items);
     /* aranabilir PDF için kelime konumları (özgün sayfaya göre 0–1) */
     const kk = geo && geo.kirp && !gorsel ? geo.kirp : [0, 0, 1, 1];
     const kel = words.map(w => [w.t, +(kk[0] + w.x0 / W * kk[2]).toFixed(4), +(kk[1] + w.y0 / H * kk[3]).toFixed(4), +(kk[0] + w.x1 / W * kk[2]).toFixed(4), +(kk[1] + w.y1 / H * kk[3]).toFixed(4)]);
     return { durum: 'bitti', kaynak, html, ilk: html, duzenlendi: false, kel, oran: W / H, guven: guven == null ? null : Math.round(guven), notlar, duzeltilen, gorselVar: !!gorsel, _gorsel: gorsel, kelime: words.length, bos: !words.length, sure: Math.round(performance.now() - t0), hata: null, zaman: Date.now() };
+  },
+  /* Ön işleme hatları: gürültü (medyan) → CLAHE → [Sauvola eşik → çizgi silme] → küçük yazıda ×2 büyütme. Her biri ayrı okunur. */
+  async cokluGecis(g, r0, a, notlar) {
+    const yuk = r0.words.map(w => w.y1 - w.y0).sort((x, y) => x - y), medH = yuk.length ? yuk[yuk.length >> 1] : 0;
+    const f = (medH && medH < 22) || (!medH && Math.max(g.w, g.h) < 1800) ? 2 : 1;   /* küçük punto / düşük çözünürlük */
+    const temel = this.puan(r0.words); let en = { p: temel, g, r: r0, ad: '' };
+    const hatlar = [
+      ['gürültü + CLAHE', () => { const x = Goruntu.clahe(Goruntu.medyan(g)); return f > 1 ? Goruntu.buyut(x, f) : x; }],
+      ['uyarlamalı eşik + çizgi silme', () => { let x = Goruntu.clahe(Goruntu.medyan(g)); if (f > 1) x = Goruntu.buyut(x, f); return Goruntu.cizgiSil(Goruntu.sauvola(x)); }],
+      ['büyütme + eşik', () => f > 1 ? null : Goruntu.sauvola(Goruntu.buyut(Goruntu.medyan(g), 1.6))],
+      ['yoğun gürültü: çift medyan + büyütme + eşik', () => r0.guven >= 60 ? null : Goruntu.sauvola(Goruntu.clahe(Goruntu.buyut(Goruntu.medyan(Goruntu.medyan(g)), 2)), .25)]
+    ];
+    for (const [ad, uret] of hatlar) {
+      if (Is.durum === 'iptal') break;
+      let gv; try { gv = uret(); } catch (e) { console.warn('ön işleme', ad, e); continue; } if (!gv) continue;
+      if (gv.w * gv.h > 36e6) continue;   /* bellek sınırı */
+      let r; try { r = await Motor.tani(gv, { egim: a.egim }); } catch (e) { console.warn('çoklu geçiş', ad, e); continue; }
+      /* seçim: puan belirgin yüksek, güven de yükselmiş (çöp metinle "kazanmasın"), kelime sayısı makul */
+      const p = this.puan(r.words); if (p > en.p + 1.5 && r.guven >= Math.max(40, en.r.guven + 3) && r.words.length >= Math.min(r0.words.length * .6, r0.words.length - 3)) en = { p, g: gv, r, ad };
+      if (en.r.guven >= 90) break;
+    }
+    if (!en.ad) return null;
+    en.g.geo = g.geo; notlar.push(`çoklu geçiş: ${en.ad} seçildi (puan ${Math.round(temel)} → ${Math.round(en.p)})`); return en;
   },
   puan(ws) { if (!ws.length) return 0; let iyi = 0, n = 0, c = 0; for (const w of ws) { c += w.c; const m = w.t.match(new RegExp('[' + HARF + ']{3,}')); if (!m) continue; n++; if (Duzelt.hazir && TRS.gecerli(TRD.kucuk(m[0])) > 0) iyi++; } return (n ? iyi / n * 60 : 0) + c / ws.length * .4; }
 };
@@ -1463,7 +1533,7 @@ const Dosya = {
 
 /* ---------------- ayarlar ---------------- */
 const Ayar = {
-  varsayilan() { return { dil: 'tur', kalite: 'dengeli', isci: 0, metinKatmani: 'oto', egim: true, yon: true, kirp: true, perspektif: true, isik: true, kontrast: true, netlik: true, duzelt: true, sayfaNo: true, baslik: true, tablo: true, aralik: '' }; },
+  varsayilan() { return { dil: 'tur', kalite: 'dengeli', isci: 0, metinKatmani: 'oto', egim: true, yon: true, kirp: true, perspektif: true, isik: true, kontrast: true, netlik: true, duzelt: true, guclu: true, sayfaNo: true, baslik: true, tablo: true, aralik: '' }; },
   isciVarsayilan() { const hc = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 8; let n = clamp(Math.floor(hc / 2), 1, 4); if (mem <= 4) n = Math.min(n, 2); return n; },
   ac(P, ilk) {
     const a = { ...this.varsayilan(), ...P.ayar }, pdfVar = P.kaynaklar.some(k => k.tur === 'pdf'), n = P.sayfalar.length, oto = this.isciVarsayilan();
@@ -1477,6 +1547,7 @@ const Ayar = {
         ${pdfVar ? `<div class="row"><label>PDF metin katmanı</label><select id="aMk"><option value="oto" ${a.metinKatmani === 'oto' ? 'selected' : ''}>Otomatik — sağlamsa kullan, bozuksa OCR (önerilen)</option><option value="hayir" ${a.metinKatmani === 'hayir' ? 'selected' : ''}>Her sayfaya OCR uygula</option><option value="evet" ${a.metinKatmani === 'evet' ? 'selected' : ''}>Varsa her zaman kullan</option></select></div>` : ''}
         <div class="row"><label>Sayfa aralığı</label><input type="text" id="aAr" value="${esc(a.aralik)}" placeholder="Boş = tümü · örn. 1-50, 60, 100-"></div>
         ${ch('aDz', a.duzelt, 'Türkçe sözlükle düzelt', '150 bin kelimelik sözlük; yalnız emin olunmayan ve sözlükte olmayan kelimeler düzeltilir')}
+        ${ch('aGc', a.guclu !== false, 'Bozuk / silik belge modu (çoklu geçiş)', 'Güven düşükse sayfa gürültü temizleme, CLAHE, uyarlamalı eşik, çizgi silme ve büyütmeyle yeniden okunur; en iyi sonuç seçilir (yavaşlatır)')}
       </fieldset>
       <fieldset><legend>Görüntü düzeltme (otomatik, yalnız gerektiğinde)</legend>
         ${ch('aEg', a.egim, 'Eğik taramayı düzelt')}${ch('aYn', a.yon, 'Yan/ters sayfayı döndür')}${ch('aKr', a.kirp, 'Siyah tarayıcı kenarlarını kırp')}
@@ -1486,7 +1557,7 @@ const Ayar = {
         ${ch('aBs', a.baslik, 'Başlıkları algıla')}${ch('aTb', a.tablo, 'Tabloları algıla', 'Sütunları hizalı bölgeler tablo olarak çıkarılır (Excel/Word’e tablo olarak aktarılır)')}${ch('aSn', a.sayfaNo, 'Sayfa numaralarını metinden ayıkla')}
       </fieldset>`,
       butonlar: [{ metin: 'Vazgeç' }, { metin: ilk ? `${ic('play', 16)} OCR Başlat` : 'Kaydet', pri: true, fn: async m => {
-        const v = id => $('#' + id, m), yeni = { dil: v('aDil').value, kalite: v('aKal').value, isci: +v('aIs').value, metinKatmani: v('aMk') ? v('aMk').value : 'oto', aralik: v('aAr').value.trim(), duzelt: v('aDz').checked, egim: v('aEg').checked, yon: v('aYn').checked, kirp: v('aKr').checked, perspektif: v('aPr').checked, isik: v('aIk').checked, kontrast: v('aKn').checked, netlik: v('aNt').checked, baslik: v('aBs').checked, tablo: v('aTb').checked, sayfaNo: v('aSn').checked };
+        const v = id => $('#' + id, m), yeni = { dil: v('aDil').value, kalite: v('aKal').value, isci: +v('aIs').value, metinKatmani: v('aMk') ? v('aMk').value : 'oto', aralik: v('aAr').value.trim(), duzelt: v('aDz').checked, guclu: v('aGc').checked, egim: v('aEg').checked, yon: v('aYn').checked, kirp: v('aKr').checked, perspektif: v('aPr').checked, isik: v('aIk').checked, kontrast: v('aKn').checked, netlik: v('aNt').checked, baslik: v('aBs').checked, tablo: v('aTb').checked, sayfaNo: v('aSn').checked };
         if (yeni.aralik) { try { aralikCoz(yeni.aralik, n); } catch (e) { toast(e.message, 'err'); return false; } }
         P.ayar = yeni; delete P._ar; await DB.put('isler', P.kayit()).catch(() => { });
         if (ilk) Is.baslat(P); else toast('Ayarlar kaydedildi', 'ok');
@@ -1540,7 +1611,7 @@ const UI = {
   kur() {
     this.gk = innerWidth <= 860 ? 'ocr_gorsel_m' : 'ocr_gorsel'; try { const v = localStorage.getItem(this.gk); this.gorsel = v == null ? innerWidth > 860 : v === '1'; } catch (e) { this.gorsel = innerWidth > 860; }
     $('#app').innerHTML = `
-      <header class="top"><div class="logo" id="logo" title="İşler">${ic('logo', 24)}<span>OCR Stüdyo<small class="surum-et" style="font:500 11px/1.2 system-ui,sans-serif;opacity:.65;margin-left:8px;letter-spacing:.02em;white-space:nowrap">sürüm 1.22 · 01.12.2026</small></span></div><div class="pname" id="pname"></div>
+      <header class="top"><div class="logo" id="logo" title="İşler">${ic('logo', 24)}<span>OCR Stüdyo<small class="surum-et" style="font:500 11px/1.2 system-ui,sans-serif;opacity:.65;margin-left:8px;letter-spacing:.02em;white-space:nowrap">sürüm 1.23 · 04.12.2026</small></span></div><div class="pname" id="pname"></div>
         <button class="btn" id="bKlasor" title="Klasördeki PDF'leri Ad Soyad / TC ile adlandır, yazıdan cevabi yazı + tutanak, tablolar"><span style="font-size:16px;line-height:1">📂</span><span class="lbl">Klasör İşleri</span></button>
         <button class="btn" id="bYeni" title="Yeni dosya yükle">${ic('up')}<span class="lbl">Dosya Yükle</span></button>
         <button class="btn pri hid" id="bAktar">${ic('dl')}<span class="lbl">Dışa Aktar</span></button></header>

@@ -1,5 +1,14 @@
 # OCR Stüdyo
 
+**1.23** (04.12.2026) — Bozuk / silik belgelerde tanıma (çoklu geçiş)
+- **Yeni ön işleme hattı:** 3×3 medyan (tuz-biber gürültüsü, leke), **CLAHE** (silik mürekkebi döşeme döşeme belirginleştirir), **Sauvola uyarlamalı eşikleme** (gölgeli/lekeli zeminde yazıyı ayırır), **tablo/form çizgisi silme** (uzun yatay-dikey çizgiler; harflere dokunmaz), küçük puntoda **×2 büyütme**. Mevcut kenar kırpma, perspektif, ışık dengeleme, kontrast, netleştirme ve eğim/yön düzeltme yerinde.
+- **Çoklu geçiş:** sayfa güveni %82'nin altındaysa sayfa 3–4 farklı ön işlemeyle yeniden okunur; sözlük uyumu + güven puanı en yüksek sonuç seçilir. Çöp metnin "kazanmaması" için seçilen sonucun güveni de yükselmiş olmalı. Hangi hattın seçildiği sayfa notlarında yazar. Ayar: OCR ayarları › **Bozuk / silik belge modu** (açık gelir; kapatılırsa eski davranış).
+- **Türkçe sözlük düzeltmesi** (150 bin kelime) seçilen sonuca uygulanır (eskisi gibi yalnız güveni düşük ve sözlükte olmayan kelimeler).
+- **Düşük güvenli kelimeler işaretli:** güveni %55'in altındaki (ve sözlükle düzeltilmemiş) kelimeler metinde turuncu noktalı alt çizgiyle görünür ("kontrol et"). Dışa aktarılan Word/Excel/metin/PDF'te işaret yoktur.
+- **Ölçüm (sentetik test seti, 9 belge, karakter doğruluğu, önce → sonra):** silik 100 → 100 · bulanık 74,3 → 74,3 · gürültülü 57,0 → **100** · gölgeli 100 → 100 · eğik 100 → 100 · küçük puntolu 100 → 100 · tablo çizgili 59,2 → **100** · fotokopi+JPEG 24,7 → **67,0** · ağır hasar (gürültü + gölge + bulanık + silik + JPEG) okunamadı → okunamadı. Ortalama süre artışı yalnız düşük güvenli sayfalarda (1–45 sn/sayfa).
+- **Sınır (açıkça):** ağır hasarlı belgelerde ücretsiz yerel motorla (Tesseract) %100'e yakın sonuç garanti edilemez; bulanık belgede satır kaybı sürüyor (güven yüksek çıktığı için çoklu geçiş tetiklenmiyor). Gerçek belgelerle ölçüm için 5–10 örnek gerekir.
+- Klasör Gözat'ın arka plan OCR'ı değişmedi (hız için).
+
 **1.22** (01.12.2026) — Klasör Gözat arama ve mahalle düzeni
 - **Kaçırılan dosyalar düzeldi (kök neden):** içerik taramasında PDF kapatılması beklenmediği için ortak PDF okuyucu kapanıyor, sonraki dosyalar hata verip "metinsiz" sayılıyor ve aranmıyordu. Dizin artık kendi ayrı okuyucusuyla çalışır.
 - **Tam dizin:** seçilen klasör + tüm alt klasörlerdeki her PDF'in **tüm sayfaları** okunur (önceden ilk 6). Metin katmanı yoksa, anlamsızsa ya da tarayıcının görünmez (hatalı) katmanıysa sayfa **kendiliğinden OCR'lanır** — önce metin katmanları, OCR arka planda. İlerleme çubuğu, ⏸ Durdur / ▶ Devam; okunan metin cihazda saklanır (IndexedDB `ki_dizin`), değişmeyen dosya yeniden okunmaz.
