@@ -104,6 +104,8 @@ Dosyalar yalnız cihazında işlenir; hiçbir sunucuya gönderilmez.
 
 Milli Emlak uygulamasının telefondan güncelleme paketi (şifreli). OCR Stüdyo ile ilgisi yoktur; ayrıntı `milliemlak/OKUBENI.md`.
 
+Güncel paket: **Milli Emlak 208** (14.12.2026) — önceki paket 184'tü. Çalışma kuralları: `CLAUDE.md`, dersler: `tasks/lessons.md`.
+
 ## me/ — Milli Emlak tam ekran açılış sayfası (20.10.2026)
 
 `https://aaskinkk-cloud.github.io/ocr-studyo/me/` — Milli Emlak (Apps Script) uygulamasını Google'ın uyarı bandı ve
